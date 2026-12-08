@@ -85,13 +85,13 @@
 <body>
 <div id="app">
   <aside id="panel">
-    <h1>Ape Brescia</h1>
+    <h1 id="title">Ape Brescia</h1>
     <div class="muted" id="subtitle"></div>
 
     <div id="revbar">
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 4px">
         <button class="act" id="rev-toggle">Review mode</button>
-        <button class="act" id="rev-dl" disabled>Download fixes.csv</button>
+        <button class="act" id="rev-dl" disabled>Download fixes</button>
         <button class="act" id="rev-reset">Reset</button>
       </div>
       <div class="muted" id="rev-info"></div>
@@ -103,6 +103,11 @@
 
     <div class="group">Cerca</div>
     <input type="search" id="q" placeholder="luogo, tag...">
+
+    <div id="sections-group" style="display:none">
+      <div class="group">Sezione <small><a data-reset="sections">tutte</a></small></div>
+      <div class="chips" id="chips-sections"></div>
+    </div>
 
     <div class="group">Anno <small><a data-reset="years">rimuovi filtri</a></small></div>
     <div class="chips" id="chips-years"></div>
@@ -174,7 +179,7 @@ function expandEvents(events) {
       return {
         date, dateEnd: x.dateEnd || date, year: 'y' in x ? x.y : yearOf(date),
         km: x.km ?? null, up: x.up ?? null, diff, diffLabel: diffLabelOf(diff), diffRaw: x.diffRaw || '',
-        time: x.time || '', loop: !!x.loop, tags: e.tags || '', link: e.link || '', event: e.key,
+        time: x.time || '', loop: !!x.loop, tags: e.tags || '', link: e.link || '', event: e.key, section: e.s,
         tracks: x.tracks || [], ...extra
       };
     };
@@ -194,8 +199,13 @@ function expandEvents(events) {
   return out;
 }
 
-let HIKES;
-try { HIKES = expandEvents(await loadEvents()); }
+let HIKES, SECTIONS = [], DEFAULT_SECTION = null;
+try {
+  const data = await loadEvents();
+  SECTIONS = data.sections;
+  DEFAULT_SECTION = data.default;
+  HIKES = expandEvents(data.events);
+}
 catch (err) {
   document.getElementById('status').textContent =
     'Impossibile caricare hikes.json: apri la pagina online o con --serve (oppure ricostruisci con --local).';
@@ -214,6 +224,7 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g,
   c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = n => n == null ? '' : (Number.isInteger(n) ? String(n) : n.toFixed(1));
 const yk = h => h.year == null ? 'n/d' : String(h.year);
+const localKey = h => h.key.slice(h.section.length + 1);   // keys are '<section>-<key in that section's csv>'
 
 // ---- facets -------------------------------------------------------------
 const yearKeys = [...new Set(HIKES.map(yk))].sort((a, b) =>
@@ -227,13 +238,16 @@ const yMin = Math.min(...numYears), yMax = Math.max(...numYears);
 
 const state = {
   years: new Set(), diffs: new Set(),   // empty set = filter inactive
+  sections: new Set(SECTIONS.length > 1 && DEFAULT_SECTION ? [DEFAULT_SECTION] : []),
   q: '', km: [null, null], up: [null, null],
   cluster: true, group: true, gpxOnly: false, color: 'year'
 };
+const inSections = h => !state.sections.size || state.sections.has(h.section);
 
 const review = { on: false, cur: null, all: false, history: [], msg: '' };
 
 function passes(h) {
+  if (!inSections(h)) return false;
   if (state.years.size && !state.years.has(yk(h))) return false;
   if (state.diffs.size && !state.diffs.has(h.diffLabel)) return false;
   if (state.gpxOnly && !h.tracks.length) return false;
@@ -346,7 +360,7 @@ function tracksHtml(h, hideSameEvent) {
       ${others.length ? `<div class="muted">Stesso file anche: ${others.slice(0, 8).map(o => `<a href="#" class="goto" data-i="${o.i}">${esc(o.date || o.name)}</a>`).join(', ')}${others.length > 8 ? '&hellip;' : ''}</div>` : ''}</div>`;
   }).join('');
   return tr + (onDisk && tr ? '<div class="muted">Per vedere le tracce sulla mappa apri la pagina online o con --serve.</div>' : '')
-    + (!tr && !PUBLIC_BUILD ? `<div class="muted" style="margin-top:4px">GPX: salva come <b>${esc(h.key)}.gpx</b>${h.date ? ' oppure <b>' + esc(h.date) + '.gpx</b>' : ''} nella cartella gpx/ (suffisso _route = percorso disegnato, _rec = registrata; o usa tracks.csv)</div>` : '');
+    + (!tr && !PUBLIC_BUILD ? `<div class="muted" style="margin-top:4px">GPX: salva come <b>${esc(localKey(h))}.gpx</b>${h.date ? ' oppure <b>' + esc(h.date) + '.gpx</b>' : ''} nella cartella sections/${esc(h.section)}/gpx-raw/ (suffisso _route = percorso disegnato, _rec = registrata; o usa tracks.csv)</div>` : '');
 }
 
 function popupHtml(h) {
@@ -415,7 +429,7 @@ Object.keys(EVENT_HIKES).forEach(ev => {
   const legs = EVENT_HIKES[ev].filter(h => h.leg);
   if (legs.length < 2) return;
   const g = { isGroup: true, key: 'g:' + ev, event: ev, legs, name: legs[0].eventName || legs[0].name,
-              link: legs[0].link, tags: legs[0].tags, loop: false, _m: null };
+              section: legs[0].section, link: legs[0].link, tags: legs[0].tags, loop: false, _m: null };
   legs.forEach(l => { l._grp = g; });
   GROUPS.push(g);
 });
@@ -456,7 +470,7 @@ const clustering = () => state.cluster && !review.on;
 const LABEL = { none: 'no position', area: 'area only', approx: 'approximate', exact: 'exact' };
 const problemOf = h => h.q == null ? 'none' : h.q;
 const sev = h => h.q == null ? 0 : h.q === 'area' ? 1 : h.q === 'approx' ? 2 : 3;
-const flagged = () => HIKES.filter(h => review.all || h.q !== 'exact')
+const flagged = () => HIKES.filter(h => inSections(h) && (review.all || h.q !== 'exact'))
   .sort((a, b) => sev(a) - sev(b) || (a.date || '').localeCompare(b.date || ''));
 
 function focusHike(h) {
@@ -465,13 +479,23 @@ function focusHike(h) {
   else { map.setView(h._m.getLatLng(), Math.max(map.getZoom(), 13)); if (!review.on) h._m.openPopup(); }
 }
 
+function updateHeader() {
+  const sel = HIKES.filter(inSections);
+  const names = SECTIONS.filter(s => !state.sections.size || state.sections.has(s.id)).map(s => s.name);
+  $('title').textContent = names.length === 1 ? 'Ape ' + names[0] : 'Ape';
+  const ys = sel.map(h => h.year).filter(y => y != null);
+  $('subtitle').textContent = `${sel.length} escursioni` + (ys.length ? `, ${Math.min(...ys)}\u2013${Math.max(...ys)}` : '');
+}
+
 function render() {
+  updateHeader();
   const grouping = state.group && !review.on && GROUPS.length > 0;
   if (grouping) GROUPS.forEach(syncGroup);
   const vis = review.on ? flagged()
     : grouping ? HIKES.filter(h => !h._grp && passes(h)).concat(GROUPS.filter(g => g.legs.some(passes)))
     : HIKES.filter(passes);
-  const total = grouping ? HIKES.filter(h => !h._grp).length + GROUPS.length : HIKES.length;
+  const total = grouping ? HIKES.filter(h => !h._grp && inSections(h)).length + GROUPS.filter(inSections).length
+    : HIKES.filter(inSections).length;
   if (layer) map.removeLayer(layer);
   layer = clustering()
     ? L.markerClusterGroup({ showCoverageOnHover: false, maxClusterRadius: 45 })
@@ -500,23 +524,32 @@ function fitResults() {
 }
 
 // ---- controls -----------------------------------------------------------
-function buildChips(el, keys, set) {
+function buildChips(el, keys, set, label = k => k, after = null) {
   el.innerHTML = '';
   keys.forEach(k => {
     const b = document.createElement('button');
-    b.className = 'chip'; b.textContent = k; b.dataset.k = k;
-    b.onclick = () => { set.has(k) ? set.delete(k) : set.add(k); b.classList.toggle('on', set.has(k)); render(); };
+    b.className = 'chip' + (set.has(k) ? ' on' : ''); b.textContent = label(k); b.dataset.k = k;
+    b.onclick = () => {
+      set.has(k) ? set.delete(k) : set.add(k); b.classList.toggle('on', set.has(k)); render();
+      if (after) after();
+    };
     el.appendChild(b);
   });
 }
 buildChips($('chips-years'), yearKeys, state.years);
 buildChips($('chips-diffs'), diffKeys, state.diffs);
+if (SECTIONS.length > 1) {
+  $('sections-group').style.display = '';
+  buildChips($('chips-sections'), SECTIONS.map(s => s.id), state.sections,
+             id => SECTIONS.find(s => s.id === id).name, () => fitResults());
+}
 
 document.querySelectorAll('[data-reset]').forEach(a => a.onclick = () => {
   const which = a.dataset.reset;
-  (which === 'years' ? state.years : state.diffs).clear();
+  state[which].clear();
   document.querySelectorAll(`#chips-${which} .chip`).forEach(b => b.classList.remove('on'));
   render();
+  if (which === 'sections') fitResults();
 });
 
 const num = v => v === '' ? null : Number(v);
@@ -838,13 +871,16 @@ function updateRevbar() {
 
 function exportFixes() {
   const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
-  const rows = HIKES.filter(h => h.src === 'manual' && h.lat != null)
-    .map(h => [h.key, h.lat + ', ' + h.lon, h.name, h.date, 'manual'].map(q).join(','));
-  const csv = '\ufeff' + 'key,latlon,name,date,note\r\n' + rows.join('\r\n') + '\r\n';
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-  a.download = 'fixes.csv';
-  document.body.appendChild(a); a.click(); a.remove();
+  SECTIONS.forEach(s => {                       // one file per section, with the keys of that section's csv
+    const rows = HIKES.filter(h => h.section === s.id && h.src === 'manual' && h.lat != null)
+      .map(h => [localKey(h), h.lat + ', ' + h.lon, h.name, h.date, 'manual'].map(q).join(','));
+    if (!rows.length) return;
+    const csv = '\ufeff' + 'key,latlon,name,date,note\r\n' + rows.join('\r\n') + '\r\n';
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = `fixes-${s.id}.csv`;
+    document.body.appendChild(a); a.click(); a.remove();
+  });
 }
 
 map.on('click', e => {
@@ -882,7 +918,6 @@ $('rev-reset').onclick = () => {
   }
 };
 
-$('subtitle').textContent = `${HIKES.length} escursioni` + (numYears.length ? `, ${yMin}\u2013${yMax}` : '');
 render();
 fitResults();
 </script>
