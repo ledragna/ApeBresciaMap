@@ -124,8 +124,8 @@
     <div class="group">Display</div>
     <label class="row">Colorato per
       <select id="color">
-        <option value="year">Anno</option>
         <option value="difficulty">Difficoltà</option>
+        <option value="year">Anno</option>
       </select>
     </label>
     <label class="row"><input type="checkbox" id="cluster" checked> Raggruppa vicini</label>
@@ -240,7 +240,7 @@ const state = {
   years: new Set(), diffs: new Set(),   // empty set = filter inactive
   sections: new Set(SECTIONS.length > 1 && DEFAULT_SECTION ? [DEFAULT_SECTION] : []),
   q: '', km: [null, null], up: [null, null],
-  cluster: true, group: true, gpxOnly: false, color: 'year'
+  cluster: true, group: true, gpxOnly: false, color: 'difficulty'
 };
 const inSections = h => !state.sections.size || state.sections.has(h.section);
 
@@ -338,8 +338,8 @@ const statsOf = h => [
   h.loop ? 'loop' : ''
 ].filter(Boolean).join(' &middot; ');
 
-const posNote = h => h.src === 'manual' ? 'Position set manually'
-  : h.q === 'exact' ? 'Position from Maps link'
+const posNote = h => h.src === 'manual' ? (PUBLIC_BUILD ? '' : 'Position set manually')
+  : h.q === 'exact' ? (PUBLIC_BUILD ? '' : 'Position from Maps link')
   : h.q === 'area' ? `&#9888; Area only &ndash; matched &ldquo;${esc((h.match || '').slice(0, 70))}&rdquo; for &ldquo;${esc(h.query)}&rdquo;`
   : `Approximate &ndash; matched &ldquo;${esc((h.match || '').slice(0, 80))}&rdquo; for &ldquo;${esc(h.query)}&rdquo;`;
 
@@ -372,7 +372,7 @@ function popupHtml(h) {
   return `<b>${esc(h.name)}</b><div class="muted">${when}</div>${parts}
           <div>${statsOf(h)}</div>
           ${h.tags ? `<div class="muted">${esc(h.tags)}</div>` : ''}
-          <div class="muted" style="margin-top:4px">${posNote(h)}</div>${linkHtml(h)}${tracksHtml(h, false)}`;
+          ${posNote(h) ? `<div class="muted" style="margin-top:4px">${posNote(h)}</div>` : ''}${linkHtml(h)}${tracksHtml(h, false)}`;
 }
 
 // One popup for a whole event: the header, then one TAB per leg (only the selected leg is shown).
@@ -396,7 +396,7 @@ function groupPopupHtml(g) {
   return `<div class="gwrap"><b>${esc(g.name)}</b> <span class="badge">${g.legs.length} parti</span><div class="muted">${when}</div>
           ${g.tags ? `<div class="muted">${esc(g.tags)}</div>` : ''}
           <div class="gtabs">${tabs}</div>${panels}
-          <div class="muted" style="margin-top:6px">${posNote(g)}</div>${linkHtml(g)}</div>`;
+          ${posNote(g) ? `<div class="muted" style="margin-top:6px">${posNote(g)}</div>` : ''}${linkHtml(g)}</div>`;
 }
 
 // Positions placed in review mode are kept in this browser's localStorage. They are keyed by a
