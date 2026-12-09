@@ -356,6 +356,7 @@ function tracksHtml(h, hideSameEvent) {
         <a style="text-decoration:none;color:inherit;padding:2px 8px;border:1px solid #bbb;border-radius:4px;background:#fff" href="${esc(t.f)}" download>&#11015; GPX</a>
         ${onDisk ? '' : `<button class="act gpx-show" data-f="${esc(t.f)}" data-k="${esc(t.k)}" data-n="${ttl}"${t.e ? ' data-e="1"' : ''}>Mostra</button>`}
         ${onDisk || !t.e ? '' : `<button class="act gpx-prof" data-f="${esc(t.f)}" data-k="${esc(t.k)}" data-n="${ttl}">Profilo</button>`}
+        ${onDisk ? '' : `<button class="act gpx-embed" data-f="${esc(t.f)}" data-k="${esc(t.k)}" title="Copia il codice per incorporare la traccia in un'altra pagina">Incorpora</button>`}
       </div>
       ${others.length ? `<div class="muted">Stesso file anche: ${others.slice(0, 8).map(o => `<a href="#" class="goto" data-i="${o.i}">${esc(o.date || o.name)}</a>`).join(', ')}${others.length > 8 ? '&hellip;' : ''}</div>` : ''}</div>`;
   }).join('');
@@ -629,6 +630,8 @@ document.addEventListener('click', e => {
   if (b) { toggleTrack(b.dataset.f, b.dataset.k, b); return; }
   const pb = t.closest('.gpx-prof');
   if (pb) { openProfile(pb.dataset.f, pb.dataset.k, pb.dataset.n, pb); return; }
+  const eb = t.closest('.gpx-embed');
+  if (eb) { copyEmbed(eb); return; }
   const g = t.closest('.goto');                       // "same file also: 2019-03-31" -> jump to that hike
   if (g) {
     e.preventDefault();
@@ -660,6 +663,28 @@ function syncTrackButtons(el) {                       // keep the button labels 
 }
 map.on('popupopen', e => syncTrackButtons(e.popup.getElement()));
 $('clear-tracks').onclick = () => { trackLayer.clearLayers(); $('clear-tracks').style.display = 'none'; closeProfile(); };
+
+// ---- embed code: an <iframe> of embed.html showing just this track ----------------------------
+async function copyEmbed(btn) {
+  const src = new URL('embed.html', location.href);
+  src.searchParams.set('gpx', btn.dataset.f);
+  if (btn.dataset.k !== 'track') src.searchParams.set('k', btn.dataset.k);
+  const code = `<iframe src="${src.href}" width="100%" height="520" style="border:0" loading="lazy"></iframe>`;
+  try {
+    if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(code);
+    else {                                            // plain http (e.g. --serve on a LAN address)
+      const ta = Object.assign(document.createElement('textarea'), { value: code });
+      document.body.appendChild(ta); ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      if (!ok) throw new Error('copy failed');
+    }
+    btn.textContent = 'Copiato!';
+  } catch (e) {
+    prompt('Copia questo codice:', code);
+  }
+  setTimeout(() => { btn.textContent = 'Incorpora'; }, 1800);
+}
 
 // ---- elevation profile (distance / elevation measured on the GPX, in the browser) --------------
 const ASCENT_THRESHOLD_M = 3;     // same rule as ascent_m in clean_gpx.py

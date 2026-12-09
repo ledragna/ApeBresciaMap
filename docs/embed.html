@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Traccia GPX</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  html, body { height: 100%; margin: 0; font: 13px/1.4 system-ui, -apple-system, Segoe UI, sans-serif; color: #222; }
+  #app { display: flex; flex-direction: column; height: 100%; }
+  #map { flex: 1; min-height: 0; }
+  #prof { flex: none; height: 140px; box-sizing: border-box; border-top: 1px solid #ddd; padding: 4px 8px 0; display: none; }
+  #pgraph { height: 118px; touch-action: none; }
+  #pgraph svg { display: block; cursor: crosshair; }
+  #bar { flex: none; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 5px 8px;
+         border-top: 1px solid #ddd; background: #fafafa; }
+  #stats { font-size: 12px; color: #444; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #dl { flex: none; text-decoration: none; color: inherit; padding: 3px 10px; border: 1px solid #bbb; border-radius: 4px; background: #fff; }
+  #err { padding: 12px; color: #a00; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="map"></div>
+  <div id="prof"><div id="pgraph"></div></div>
+  <div id="bar"><span id="stats"></span><a id="dl" download>&#11015; Scarica GPX</a></div>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+(async () => {
+  const q = new URLSearchParams(location.search);
+  const f = q.get('gpx') || '', kind = q.get('k');
+  const $ = id => document.getElementById(id);
+  // Only a relative .gpx path: the page must not fetch arbitrary URLs.
+  if (!/^[\w.\-\/]+\.gpx$/.test(f) || f.startsWith('/') || f.includes('..')) {
+    $('app').innerHTML = '<div id="err">Parametro gpx mancante o non valido.</div>'; return;
+  }
+  $('dl').href = f;
+
+  const map = L.map('map');
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19, referrerPolicy: 'strict-origin-when-cross-origin',
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+  }).addTo(map);
+
+  let xml;
+  try {
+    const r = await fetch(f);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    xml = new DOMParser().parseFromString(await r.text(), 'application/xml');
+  } catch (e) {
+    $('map').innerHTML = '<div id="err">Traccia non disponibile.</div>'; return;
+  }
+
+  const ll = p => [parseFloat(p.getAttribute('lat')), parseFloat(p.getAttribute('lon'))];
+  const ok = a => isFinite(a[0]) && isFinite(a[1]);
+  const all = tag => [...xml.getElementsByTagName(tag)];
+  const withEle = tag => all(tag).filter(p => p.getElementsByTagName('ele').length);
+
+  let pts = all('trkpt');
+  if (!pts.length) pts = all('rtept');
+  const line = L.polyline(pts.map(ll).filter(ok), kind === 'route'
+    ? { color: '#1f4fd8', weight: 4, opacity: .9, dashArray: '8 6' } : { color: '#d62728', weight: 4, opacity: .85 }).addTo(map);
+  if (!line.getLatLngs().length) { $('map').innerHTML = '<div id="err">Traccia vuota.</div>'; return; }
+  map.fitBounds(line.getBounds(), { padding: [20, 20] });
+
+  // Same elevation rules as the main map: any line with <ele> counts; ascent ignores moves < 3 m.
+  let els = withEle('trkpt');
+  if (!els.length) els = withEle('rtept');
+  const prof = [];
+  let d = 0;
+  const R = Math.PI / 180;
+  els.forEach(p => {
+    const c = ll(p), e = parseFloat(p.getElementsByTagName('ele')[0].textContent);
+    if (!ok(c) || !isFinite(e)) return;
+    if (prof.length) {
+      const a = prof[prof.length - 1].ll, dl = (c[0] - a[0]) * R, dn = (c[1] - a[1]) * R;
+      const h = Math.sin(dl / 2) ** 2 + Math.cos(a[0] * R) * Math.cos(c[0] * R) * Math.sin(dn / 2) ** 2;
+      d += 2 * 6371008.8 * Math.asin(Math.sqrt(h));
+    }
+    prof.push({ d, e, ll: c });
+  });
+  if (prof.length < 2) return;   // no elevation: map and download only
+
+  let up = 0, down = 0, ref = prof[0].e, lo = ref, hi = ref;
+  prof.forEach(p => {
+    if (p.e - ref >= 3) { up += p.e - ref; ref = p.e; } else if (ref - p.e >= 3) { down += ref - p.e; ref = p.e; }
+    lo = Math.min(lo, p.e); hi = Math.max(hi, p.e);
+  });
+  const dmax = prof[prof.length - 1].d;
+  $('stats').innerHTML = `${(dmax / 1000).toFixed(1)} km &middot; ${Math.round(up)} m &uarr; &middot; ${Math.round(down)} m &darr; &middot; ${Math.round(lo)}&ndash;${Math.round(hi)} m`;
+  $('prof').style.display = 'block';
+  map.invalidateSize();
+  map.fitBounds(line.getBounds(), { padding: [20, 20] });
+
+  const niceStep = (range, n) => {
+    const raw = range / n, m = 10 ** Math.floor(Math.log10(raw)), x = raw / m;
+    return (x < 1.5 ? 1 : x < 3.5 ? 2 : x < 7.5 ? 5 : 10) * m;
+  };
+  let marker = null;
+  const draw = () => {
+    const box = $('pgraph'), W = box.clientWidth, H = box.clientHeight;
+    if (W < 50 || H < 50) return;
+    const L_ = 40, R_ = 8, T_ = 6, B_ = 18;
+    const ys = niceStep(hi - lo || 10, 3);
+    const y0 = Math.floor(lo / ys) * ys, y1 = Math.ceil(hi / ys) * ys || y0 + ys;
+    const X = v => L_ + v / dmax * (W - L_ - R_), Y = e => T_ + (1 - (e - y0) / (y1 - y0)) * (H - T_ - B_);
+    let g = '';
+    for (let v = y0; v <= y1 + 1e-6; v += ys)
+      g += `<line x1="${L_}" x2="${W - R_}" y1="${Y(v)}" y2="${Y(v)}" stroke="#e5e5e5"/><text x="${L_ - 4}" y="${Y(v) + 4}" text-anchor="end" font-size="10" fill="#666">${Math.round(v)}</text>`;
+    const xs = niceStep(dmax / 1000, Math.max(2, Math.floor(W / 90)));
+    for (let v = 0; v * 1000 <= dmax + 1e-6; v += xs)
+      g += `<text x="${X(v * 1000)}" y="${H - 4}" text-anchor="middle" font-size="10" fill="#666">${+v.toFixed(2)} km</text>`;
+    const pl = prof.map(p => `${X(p.d).toFixed(1)},${Y(p.e).toFixed(1)}`).join(' ');
+    g += `<polygon points="${X(0)},${Y(y0)} ${pl} ${X(dmax)},${Y(y0)}" fill="#d6504f" fill-opacity=".18"/>`
+       + `<polyline points="${pl}" fill="none" stroke="#d62728" stroke-width="1.6"/>`
+       + `<g id="pcur" style="display:none"><line y1="${T_}" y2="${H - B_}" stroke="#223"/><circle r="4" fill="#223"/><text font-size="11" fill="#223" font-weight="600"></text></g>`;
+    box.innerHTML = `<svg width="${W}" height="${H}">${g}</svg>`;
+    const svg = box.firstChild, cur = svg.querySelector('#pcur'), tx = cur.querySelector('text');
+    const move = ev => {
+      const x = ev.clientX - svg.getBoundingClientRect().left;
+      const dd = Math.max(0, Math.min(dmax, (x - L_) / (W - L_ - R_) * dmax));
+      let a = 0, b = prof.length - 1;
+      while (a < b) { const m = (a + b) >> 1; if (prof[m].d < dd) a = m + 1; else b = m; }
+      if (a > 0 && dd - prof[a - 1].d < prof[a].d - dd) a--;
+      const p = prof[a], px = X(p.d);
+      cur.style.display = '';
+      cur.querySelector('line').setAttribute('x1', px); cur.querySelector('line').setAttribute('x2', px);
+      cur.querySelector('circle').setAttribute('cx', px); cur.querySelector('circle').setAttribute('cy', Y(p.e));
+      tx.textContent = `${(p.d / 1000).toFixed(2)} km \u00b7 ${Math.round(p.e)} m`;
+      tx.setAttribute('x', px > W / 2 ? px - 6 : px + 6); tx.setAttribute('text-anchor', px > W / 2 ? 'end' : 'start');
+      tx.setAttribute('y', T_ + 11);
+      if (!marker) marker = L.circleMarker(p.ll, { radius: 7, color: '#fff', weight: 2, fillColor: '#223', fillOpacity: 1, interactive: false }).addTo(map);
+      else marker.setLatLng(p.ll);
+    };
+    const leave = () => { cur.style.display = 'none'; if (marker) { marker.remove(); marker = null; } };
+    svg.addEventListener('pointermove', move);
+    svg.addEventListener('pointerdown', move);
+    svg.addEventListener('pointerleave', leave);
+  };
+  new ResizeObserver(draw).observe($('pgraph'));
+})();
+</script>
+</body>
+</html>
