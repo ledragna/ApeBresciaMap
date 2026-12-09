@@ -356,7 +356,7 @@ function tracksHtml(h, hideSameEvent) {
         <a style="text-decoration:none;color:inherit;padding:2px 8px;border:1px solid #bbb;border-radius:4px;background:#fff" href="${esc(t.f)}" download>&#11015; GPX</a>
         ${onDisk ? '' : `<button class="act gpx-show" data-f="${esc(t.f)}" data-k="${esc(t.k)}" data-n="${ttl}"${t.e ? ' data-e="1"' : ''}>Mostra</button>`}
         ${onDisk || !t.e ? '' : `<button class="act gpx-prof" data-f="${esc(t.f)}" data-k="${esc(t.k)}" data-n="${ttl}">Profilo</button>`}
-        ${onDisk ? '' : `<button class="act gpx-embed" data-f="${esc(t.f)}" data-k="${esc(t.k)}" title="Copia il codice per incorporare la traccia in un'altra pagina">Incorpora</button>`}
+        ${onDisk ? '' : `<button class="act gpx-embed" data-f="${esc(t.f)}" data-k="${esc(t.k)}" title="Copia il link alla pagina con mappa, profilo e download della traccia">Copia link</button>`}
       </div>
       ${others.length ? `<div class="muted">Stesso file anche: ${others.slice(0, 8).map(o => `<a href="#" class="goto" data-i="${o.i}">${esc(o.date || o.name)}</a>`).join(', ')}${others.length > 8 ? '&hellip;' : ''}</div>` : ''}</div>`;
   }).join('');
@@ -664,12 +664,12 @@ function syncTrackButtons(el) {                       // keep the button labels 
 map.on('popupopen', e => syncTrackButtons(e.popup.getElement()));
 $('clear-tracks').onclick = () => { trackLayer.clearLayers(); $('clear-tracks').style.display = 'none'; closeProfile(); };
 
-// ---- embed code: an <iframe> of embed.html showing just this track ----------------------------
+// ---- share link: embed.html shows just this track (map, profile, GPX download) -----------------
 async function copyEmbed(btn) {
   const src = new URL('embed.html', location.href);
   src.searchParams.set('gpx', btn.dataset.f);
   if (btn.dataset.k !== 'track') src.searchParams.set('k', btn.dataset.k);
-  const code = `<iframe src="${src.href}" width="100%" height="520" style="border:0" loading="lazy"></iframe>`;
+  const code = src.href;
   try {
     if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(code);
     else {                                            // plain http (e.g. --serve on a LAN address)
@@ -681,9 +681,9 @@ async function copyEmbed(btn) {
     }
     btn.textContent = 'Copiato!';
   } catch (e) {
-    prompt('Copia questo codice:', code);
+    prompt('Copia questo link:', code);
   }
-  setTimeout(() => { btn.textContent = 'Incorpora'; }, 1800);
+  setTimeout(() => { btn.textContent = 'Copia link'; }, 1800);
 }
 
 // ---- elevation profile (distance / elevation measured on the GPX, in the browser) --------------
